@@ -58,6 +58,59 @@ function BasicDemo() {
   );
 }
 
+const MOTION_TYPES = ['slide', 'fade', 'scale'] as const;
+
+function MotionDemo() {
+  const dark = useColorScheme() === 'dark';
+  const [type, setType] = useState<(typeof MOTION_TYPES)[number]>('slide');
+  const [spring, setSpring] = useState(false);
+  const [value, setValue] = useState<string | null>(null);
+  return (
+    <Section title="Motion (type + spring)">
+      <View style={styles.segment}>
+        {MOTION_TYPES.map((t) => (
+          <Pressable
+            key={t}
+            onPress={() => setType(t)}
+            style={[styles.segmentItem, type === t && styles.segmentActive]}
+            accessibilityRole="button"
+            accessibilityState={{ selected: type === t }}
+            testID={`motion-${t}`}
+          >
+            <Text
+              style={[
+                styles.segmentText,
+                type === t && styles.segmentTextActive,
+              ]}
+            >
+              {t}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
+      <View style={styles.switchRow}>
+        <Text style={[styles.switchLabel, dark && styles.h1Dark]}>Spring</Text>
+        <Switch
+          value={spring}
+          onValueChange={setSpring}
+          testID="motion-spring"
+          accessibilityLabel="Spring"
+        />
+      </View>
+      <ActionSheetPicker
+        label="Country"
+        items={countries}
+        searchable
+        tokens={{ motion: { type, spring } }}
+        value={value}
+        onChange={setValue}
+        testID="motion"
+      />
+      <Value value={value} />
+    </Section>
+  );
+}
+
 function SearchDemo() {
   const [value, setValue] = useState<string | null>('KEN5');
   return (
@@ -414,6 +467,7 @@ function Demos() {
     >
       <Text style={[styles.h1, dark && styles.h1Dark]}>actionsheet-picker</Text>
       <BasicDemo />
+      <MotionDemo />
       <SearchDemo />
       <SchemaDemo />
       <GroupedDemo />
@@ -475,6 +529,22 @@ const styles = StyleSheet.create({
     padding: 24,
   },
   hostCard: { backgroundColor: '#FFFFFF', borderRadius: 16, padding: 16 },
+  segment: {
+    flexDirection: 'row',
+    backgroundColor: '#E5E5EA',
+    borderRadius: 8,
+    padding: 2,
+    marginBottom: 8,
+  },
+  segmentItem: {
+    flex: 1,
+    paddingVertical: 6,
+    alignItems: 'center',
+    borderRadius: 6,
+  },
+  segmentActive: { backgroundColor: '#FFFFFF' },
+  segmentText: { color: '#6C6C70', fontWeight: '500' },
+  segmentTextActive: { color: '#1C1C1E', fontWeight: '600' },
 });
 
 export default function App() {
