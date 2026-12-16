@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { ItemCache } from '../core/cache';
 import { debounce } from '../core/debounce';
 import { keyOf } from '../core/keys';
@@ -169,6 +176,10 @@ export function useActionSheetPicker<
     [searchable, searchMode, allRows, accentInsensitive]
   );
 
+  // Filter against a deferred copy of the query: the search field updates
+  // at once and the (possibly large) list re-renders in an interruptible
+  // follow-up render, so typing stays responsive on slow devices.
+  const filterQuery = useDeferredValue(query);
   const rows = useMemo(() => {
     if (!searchIndex) return allRows;
     const filter = hasCustomFilter
@@ -179,11 +190,18 @@ export function useActionSheetPicker<
             : true;
         }
       : undefined;
-    return filterRows(allRows, searchIndex, query, {
+    return filterRows(allRows, searchIndex, filterQuery, {
       accentInsensitive,
       filter,
     });
-  }, [allRows, searchIndex, query, accentInsensitive, hasCustomFilter, latest]);
+  }, [
+    allRows,
+    searchIndex,
+    filterQuery,
+    accentInsensitive,
+    hasCustomFilter,
+    latest,
+  ]);
 
   // ── selection ────────────────────────────────────────────────────────
   // Keyed on a JSON signature so an inline `value={[...]}` doesn't produce a

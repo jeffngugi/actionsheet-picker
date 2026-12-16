@@ -87,6 +87,18 @@ export function SheetContent<T>({
     return index > 2 ? index - 2 : undefined;
   });
 
+  // Mount the rows one frame after the sheet itself, so the (native-driven)
+  // open animation starts without waiting for a screenful of rows to render
+  // on the JS thread. Only with fixed row heights, where a placeholder can
+  // reserve the list's exact height, and only when there is an animation.
+  const deferRows = offsets !== null && tokens.motion.durationIn > 0;
+  const [rowsReady, setRowsReady] = useState(!deferRows);
+  useEffect(() => {
+    if (rowsReady) return undefined;
+    const id = requestAnimationFrame(() => setRowsReady(true));
+    return () => cancelAnimationFrame(id);
+  }, [rowsReady]);
+
   const stickyHeaderIndices = useMemo(() => {
     if (!ui.stickyHeaders) return undefined;
     const out: number[] = [];
@@ -240,30 +252,48 @@ export function SheetContent<T>({
         </View>
       ) : null}
 
-      <FlatList
-        ref={listRef}
-        data={rows}
-        renderItem={renderItem}
-        keyExtractor={keyExtractor}
-        extraData={selectedKeys}
-        getItemLayout={getItemLayout}
-        initialScrollIndex={initialScrollIndex}
-        stickyHeaderIndices={stickyHeaderIndices}
-        initialNumToRender={15}
-        maxToRenderPerBatch={10}
-        windowSize={7}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        onEndReached={picker.onEndReached}
-        onEndReachedThreshold={0.5}
-        onMomentumScrollBegin={picker.onMomentumScrollBegin}
-        ListEmptyComponent={empty}
-        ListFooterComponent={footerSpinner}
-        style={[base.list, fill && base.listFill, styles.list]}
-        contentContainerStyle={[base.listContent, styles.listContent]}
-        testID={testID ? `${testID}-list` : undefined}
-        {...ui.listProps}
-      />
+      {!rowsReady && offsets ? (
+        <View
+          style={[
+            base.list,
+            fill && base.listFill,
+            styles.list,
+            !fill && {
+              height:
+                (offsets[Math.min(rows.length, INITIAL_ROWS)] ?? 0) +
+                tokens.spacing.sm,
+            },
+          ]}
+        />
+      ) : (
+        <FlatList
+          ref={listRef}
+          data={rows}
+          renderItem={renderItem}
+          keyExtractor={keyExtractor}
+          extraData={selectedKeys}
+          getItemLayout={getItemLayout}
+          initialScrollIndex={initialScrollIndex}
+          stickyHeaderIndices={stickyHeaderIndices}
+          initialNumToRender={INITIAL_ROWS}
+          maxToRenderPerBatch={10}
+          windowSize={7}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          onEndReached={picker.onEndReached}
+          onEndReachedThreshold={0.5}
+          onMomentumScrollBegin={picker.onMomentumScrollBegin}
+          ListEmptyComponent={empty}
+          ListFooterComponent={footerSpinner}
+          style={[base.list, fill && base.listFill, styles.list]}
+          contentContainerStyle={[base.listContent, styles.listContent]}
+          testID={testID ? `${testID}-list` : undefined}
+          // Memoizes FlatList's item renderer (missing from its .d.ts): without
+          // it every SheetContent render re-renders every mounted cell.
+          {...STRICT_MODE}
+          {...ui.listProps}
+        />
+      )}
 
       {isMultiple ? (
         <View style={[base.footer, styles.footer]}>
@@ -296,6 +326,9 @@ export function SheetContent<T>({
     </>
   );
 }
+
+const INITIAL_ROWS = 15;
+const STRICT_MODE = { strictMode: true } as object;
 
 function keyExtractor<T>(row: RowData<T>) {
   return row.key;

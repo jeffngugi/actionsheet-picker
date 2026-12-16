@@ -11,11 +11,11 @@ import {
   Platform,
   Pressable,
   StatusBar,
-  useWindowDimensions,
   View,
 } from 'react-native';
 import { useLatest } from '../hook/stable';
 import { createStyles } from '../theme/createStyles';
+import type { MotionType } from '../theme/tokens';
 import type { SheetProps } from '../ui/types';
 import {
   SheetDragContext,
@@ -25,6 +25,81 @@ import {
 } from './swipe';
 
 const IOS_STATUS_BAR_FALLBACK = 44;
+/** How far a `fade` sheet rises while it fades in. */
+const FADE_RISE = 24;
+/** Starting scale of a `scale` sheet. */
+const SCALE_FROM = 0.9;
+/**
+ * Opening curve: a quick but soft start and a long gentle settle (the
+ * curve iOS-style sheets use), instead of ease-out cubic's abrupt start.
+ */
+const OPEN_EASING = Easing.bezier(0.32, 0.72, 0, 1);
+/** Longest a slide waits for the sheet's first layout before starting. */
+const LAYOUT_WAIT_MS = 100;
+
+/** Animated style for the sheet; `progress` goes 0 (hidden) → 1 (open). */
+function sheetMotion(
+  type: MotionType,
+  progress: Animated.Value,
+  dragY: Animated.Value,
+  travel: Animated.Value
+) {
+  const clamp = 'clamp' as const;
+  if (type === 'fade') {
+    return {
+      opacity: progress.interpolate({
+        inputRange: [0, 1],
+        outputRange: [0, 1],
+        extrapolate: clamp,
+      }),
+      transform: [
+        {
+          translateY: Animated.add(
+            progress.interpolate({
+              inputRange: [0, 1],
+              outputRange: [FADE_RISE, 0],
+              extrapolate: clamp,
+            }),
+            dragY
+          ),
+        },
+      ],
+    };
+  }
+  if (type === 'scale') {
+    return {
+      opacity: progress.interpolate({
+        inputRange: [0, 0.5],
+        outputRange: [0, 1],
+        extrapolate: clamp,
+      }),
+      // Grow from the bottom edge so no gap opens under the sheet.
+      transformOrigin: 'bottom' as const,
+      transform: [
+        { translateY: dragY },
+        {
+          scale: progress.interpolate({
+            inputRange: [0, 1],
+            outputRange: [SCALE_FROM, 1],
+          }),
+        },
+      ],
+    };
+  }
+  // Slide by exactly the sheet's height, so the whole motion is on screen
+  // (sliding from the bottom of the window would spend part of it hidden
+  // and make short sheets appear already moving fast).
+  return {
+    transform: [
+      {
+        translateY: Animated.add(
+          Animated.multiply(Animated.subtract(1, progress), travel),
+          dragY
+        ),
+      },
+    ],
+  };
+}
 
 function useReduceMotion(): boolean {
   const [reduce, setReduce] = useState(false);
@@ -66,14 +141,29 @@ export function ModalSheet({
   testID,
 }: SheetProps) {
   const base = useMemo(() => createStyles(tokens), [tokens]);
-  const { height } = useWindowDimensions();
   const reduceMotion = useReduceMotion();
   const progress = useRef(new Animated.Value(visible ? 1 : 0)).current;
+  // How far a slide travels: the sheet's measured height once laid out,
+  // the window height (safely off-screen) before that.
+  const travel = useRef(
+    new Animated.Value(Dimensions.get('window').height)
+  ).current;
+  const laidOutRef = useRef(false);
+  const startOnLayoutRef = useRef<(() => void) | null>(null);
   const [mounted, setMounted] = useState(visible);
+  // Mount in the same render that opens (not from an effect), so opening
+  // is one commit instead of two before the animation can start.
+  if (visible && !mounted) setMounted(true);
   const onDismissedRef = useLatest(onDismissed);
 
   const durationIn = reduceMotion ? 0 : tokens.motion.durationIn;
   const durationOut = reduceMotion ? 0 : tokens.motion.durationOut;
+  const {
+    type: motionType = 'slide',
+    spring = false,
+    springDamping = 24,
+    springStiffness = 260,
+  } = tokens.motion;
 
   // Android: lift content above the keyboard. Whether the modal window
   // resizes for the keyboard depends on the OS version and the app's
@@ -188,23 +278,59 @@ export function ModalSheet({
   useEffect(() => {
     if (visible) {
       dragY.setValue(0);
-      setMounted(true);
       if (durationIn <= 0) {
         progress.setValue(1);
         return undefined;
       }
-      const anim = Animated.timing(progress, {
-        toValue: 1,
-        duration: durationIn,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      });
-      anim.start();
+      const slide = motionType === 'slide';
+      const anim = spring
+        ? Animated.spring(progress, {
+            toValue: 1,
+            // A sliding sheet must not overshoot (it would lift off the
+            // bottom edge), and clamping an underdamped spring stops it
+            // dead at full speed. At least critical damping lets it settle
+            // smoothly. Fade and scale may bounce.
+            damping: slide
+              ? Math.max(springDamping, 2 * Math.sqrt(springStiffness))
+              : springDamping,
+            stiffness: springStiffness,
+            mass: 1,
+            overshootClamping: slide,
+            useNativeDriver: true,
+          })
+        : Animated.timing(progress, {
+            toValue: 1,
+            duration: durationIn,
+            easing: OPEN_EASING,
+            useNativeDriver: true,
+          });
+      let started = false;
+      const start = () => {
+        if (started) return;
+        started = true;
+        startOnLayoutRef.current = null;
+        anim.start();
+      };
+      // A slide needs the sheet's height first. Reopening while it is still
+      // closing already has it.
+      if (slide && !laidOutRef.current) {
+        startOnLayoutRef.current = start;
+        const fallback = setTimeout(start, LAYOUT_WAIT_MS);
+        return () => {
+          clearTimeout(fallback);
+          startOnLayoutRef.current = null;
+          anim.stop();
+        };
+      }
+      start();
       return () => anim.stop();
     }
 
     const finish = () => {
       setMounted(false);
+      // Next open measures again; until then a slide starts off-screen.
+      laidOutRef.current = false;
+      travel.setValue(Dimensions.get('window').height);
       onDismissedRef.current?.();
     };
     if (durationOut <= 0) {
@@ -226,15 +352,40 @@ export function ModalSheet({
       cancelled = true;
       anim.stop();
     };
-  }, [visible, durationIn, durationOut, progress, dragY, onDismissedRef]);
+  }, [
+    visible,
+    durationIn,
+    durationOut,
+    spring,
+    springDamping,
+    springStiffness,
+    motionType,
+    progress,
+    dragY,
+    travel,
+    onDismissedRef,
+  ]);
+
+  // Stable node graph: a new one per render re-attaches the native
+  // animation on every keystroke/selection while the sheet is open.
+  // Transform and opacity only, so everything runs on the native driver.
+  const motionStyle = useMemo(
+    () => sheetMotion(motionType, progress, dragY, travel),
+    [motionType, progress, dragY, travel]
+  );
+  const backdropOpacity = useMemo(
+    () =>
+      progress.interpolate({
+        inputRange: [0, 1],
+        outputRange: [0, 1],
+        extrapolate: 'clamp',
+      }),
+    [progress]
+  );
 
   if (!mounted && !visible) return null;
 
   const fullscreen = presentation === 'fullscreen';
-  const translateY = Animated.add(
-    progress.interpolate({ inputRange: [0, 1], outputRange: [height, 0] }),
-    dragY
-  );
   // The modal draws under the status bar; fullscreen sheets clear it.
   const statusBar = Platform.OS === 'android' ? StatusBar.currentHeight : 0;
   const paddingTop = fullscreen ? (topInset ?? statusBar ?? 0) : 0;
@@ -281,7 +432,11 @@ export function ModalSheet({
           style={base.modalRoot}
         >
           <Animated.View
-            style={[base.backdrop, overrides.backdrop, { opacity: progress }]}
+            style={[
+              base.backdrop,
+              overrides.backdrop,
+              { opacity: backdropOpacity },
+            ]}
           >
             <Pressable
               style={base.modalRoot}
@@ -295,7 +450,13 @@ export function ModalSheet({
             testID={testID ? `${testID}-sheet` : undefined}
             accessibilityViewIsModal
             onLayout={(e) => {
-              sheetHeightRef.current = e.nativeEvent.layout.height;
+              const h = e.nativeEvent.layout.height;
+              sheetHeightRef.current = h;
+              if (h > 0) {
+                travel.setValue(h);
+                laidOutRef.current = true;
+                startOnLayoutRef.current?.();
+              }
             }}
             style={[
               base.sheet,
@@ -303,7 +464,7 @@ export function ModalSheet({
               fullscreen && base.sheetFullscreen,
               sheetLayout,
               keyboardLayout,
-              { transform: [{ translateY }] },
+              motionStyle,
               overrides.sheet,
             ]}
           >

@@ -2,9 +2,11 @@ import {
   forwardRef,
   useImperativeHandle,
   useMemo,
+  useRef,
   type ReactElement,
   type Ref,
 } from 'react';
+import type { PickerState } from '../hook/types';
 import { Text, View } from 'react-native';
 import type { KeyValueItem, Row, ValueType } from '../core/types';
 import { useActionSheetPicker } from '../hook/useActionSheetPicker';
@@ -24,6 +26,20 @@ import type {
 } from './types';
 
 const MAX_TRIGGER_LABELS = 3;
+
+interface FrozenContent<T> {
+  rows: Row<T>[];
+  query: string;
+  selectedKeys: ReadonlySet<string>;
+  element: ReactElement;
+}
+
+function sameKeys(a: ReadonlySet<string>, b: ReadonlySet<string>) {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const k of a) if (!b.has(k)) return false;
+  return true;
+}
 
 /** Display label of one selected row (group prefix when enabled). */
 function makeRowLabel<T>(
@@ -100,6 +116,46 @@ function ActionSheetPickerInner<T, V extends ValueType>(
   const Sheet = theme.Sheet ?? ModalSheet;
   const presentation = props.presentation ?? 'sheet';
 
+  // While the sheet animates closed, keep showing what it showed when open.
+  // Closing clears the query (`clearOnClose`), which would otherwise
+  // re-filter and remount the whole list during the close animation. Only a
+  // selection change (e.g. the row just picked) re-renders, still with the
+  // frozen rows.
+  const frozen = useRef<FrozenContent<T> | null>(null);
+  const contentFor = (p: PickerState<T>) => (
+    <SheetContent
+      picker={p}
+      ui={props}
+      theme={theme}
+      base={base}
+      title={props.title ?? label ?? strings.title}
+      loading={loading}
+      loadingMore={props.pagination?.loadingMore ?? false}
+      fill={picker.searchable || presentation === 'fullscreen'}
+      testID={testID}
+    />
+  );
+  let content: ReactElement;
+  const last = frozen.current;
+  if (picker.isOpen || !last) {
+    content = contentFor(picker);
+    frozen.current = {
+      rows: picker.rows,
+      query: picker.query,
+      selectedKeys: picker.selectedKeys,
+      element: content,
+    };
+  } else if (sameKeys(last.selectedKeys, picker.selectedKeys)) {
+    content = last.element;
+  } else {
+    content = contentFor({ ...picker, rows: last.rows, query: last.query });
+    frozen.current = {
+      ...last,
+      selectedKeys: picker.selectedKeys,
+      element: content,
+    };
+  }
+
   return (
     <View style={[base.container, styles.container]}>
       {label ? (
@@ -156,17 +212,7 @@ function ActionSheetPickerInner<T, V extends ValueType>(
         swipeToClose={props.swipeToClose ?? true}
         testID={testID}
       >
-        <SheetContent
-          picker={picker}
-          ui={props}
-          theme={theme}
-          base={base}
-          title={props.title ?? label ?? strings.title}
-          loading={loading}
-          loadingMore={props.pagination?.loadingMore ?? false}
-          fill={picker.searchable || presentation === 'fullscreen'}
-          testID={testID}
-        />
+        {content}
       </Sheet>
     </View>
   );

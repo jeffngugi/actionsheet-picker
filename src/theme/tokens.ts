@@ -1,3 +1,5 @@
+export type MotionType = 'slide' | 'fade' | 'scale';
+
 export interface PickerTokens {
   colors: {
     /** Sheet and trigger background. */
@@ -52,6 +54,20 @@ export interface PickerTokens {
     /** ms; 0 disables the animation. */
     durationIn: number;
     durationOut: number;
+    /**
+     * How the sheet appears: `slide` up from the bottom (default), `fade`
+     * in with a short rise, or `scale` up from slightly smaller.
+     */
+    type: MotionType;
+    /**
+     * Open with a spring instead of a timed curve (closing stays timed).
+     * `durationIn` is then ignored, except that `0` still disables it.
+     */
+    spring: boolean;
+    /** Spring friction: lower bounces more. */
+    springDamping: number;
+    /** Spring tension: higher is faster. */
+    springStiffness: number;
   };
 }
 
@@ -86,7 +102,14 @@ export const lightTokens: PickerTokens = {
     childIndent: 16,
   },
   typography: { label: 14, input: 16, row: 16, title: 18, caption: 12 },
-  motion: { durationIn: 250, durationOut: 200 },
+  motion: {
+    durationIn: 250,
+    durationOut: 200,
+    type: 'slide',
+    spring: false,
+    springDamping: 24,
+    springStiffness: 260,
+  },
 };
 
 export const darkTokens: PickerTokens = {

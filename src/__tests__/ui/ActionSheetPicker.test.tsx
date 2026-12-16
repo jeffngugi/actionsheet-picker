@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { createRef, useState } from 'react';
 import type { KeyValueItem } from '../../core/types';
 import { PickerProvider } from '../../theme/context';
+import type { MotionType } from '../../theme/tokens';
 import { ActionSheetPicker } from '../../ui/ActionSheetPicker';
 import type {
   ActionSheetPickerHandle,
@@ -416,4 +417,40 @@ describe('animated close (default motion)', () => {
     expect(onDismiss).toHaveBeenCalledTimes(1);
     jest.useRealTimers();
   });
+
+  const motions: [MotionType, boolean][] = [
+    ['slide', false],
+    ['fade', false],
+    ['scale', false],
+    ['slide', true],
+    ['fade', true],
+    ['scale', true],
+  ];
+  it.each(motions)(
+    'opens and closes with motion type %s (spring: %s)',
+    async (type, spring) => {
+      jest.useFakeTimers();
+      const onDismiss = jest.fn();
+      await render(
+        <Single
+          tokens={{
+            motion: { type, spring, durationIn: 250, durationOut: 200 },
+          }}
+          onDismiss={onDismiss}
+        />
+      );
+      await open('country');
+      await act(() => {
+        jest.advanceTimersByTime(2000);
+      });
+      expect(screen.getByText('Uganda')).toBeTruthy();
+      await fireEvent.press(screen.getByTestId('country-close'));
+      await act(() => {
+        jest.advanceTimersByTime(2000);
+      });
+      expect(screen.queryByTestId('country-sheet')).toBeNull();
+      expect(onDismiss).toHaveBeenCalledTimes(1);
+      jest.useRealTimers();
+    }
+  );
 });
